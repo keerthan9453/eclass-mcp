@@ -88,7 +88,7 @@ console.log("Moodle web service (token)");
 const WS = { ECLASS_BASE_URL: base, ECLASS_WS_TOKEN: GOOD_TOKEN };
 await test("all tools exposed when token set", () =>
   withServer(WS, async (c) => {
-    assert.deepEqual(await names(c), ["check_connection", "get_assignments", "get_course_contents", "get_grades", "get_upcoming_deadlines", "list_course_files", "list_courses", "outline_course_file", "read_course_file", "search_course_file"]);
+    assert.deepEqual(await names(c), ["check_connection", "get_assignments", "get_calendar_events", "get_course_announcements", "get_course_contents", "get_grades", "get_upcoming_deadlines", "list_course_files", "list_courses", "outline_course_file", "read_course_activity", "read_course_file", "search_course_file"]);
   }));
 await test("fetch transport still works (ECLASS_TRANSPORT=fetch)", () =>
   withServer({ ...WS, ECLASS_TRANSPORT: "fetch" }, async (c) => { assert.match((await call(c, "check_connection")).text, /Demo Student/); }));
@@ -101,6 +101,26 @@ await test("check_connection shows site + user", () =>
   withServer(WS, async (c) => { assert.match((await call(c, "check_connection")).text, /Demo Student/); }));
 await test("list_courses", () =>
   withServer(WS, async (c) => { const r = await call(c, "list_courses"); assert.match(r.text, /101: EECS 2311/); assert.match(r.text, /102: MATH 1025/); }));
+await test("calendar returns non-action events and deduplicates multiday entries", () =>
+  withServer(WS, async (c) => { const r = await call(c, "get_calendar_events", { year: 2026, month: 6 }); assert.ok(!r.err, r.text); assert.match(r.text, /Instructor event/); assert.match(r.text, /Bring notes/); assert.equal((r.text.match(/Instructor event/g) ?? []).length, 1); }));
+await test("calendar rejects invalid month", () => withServer(WS, async (c) => { assert.ok((await call(c, "get_calendar_events", { year: 2026, month: 13 })).err); }));
+await test("read page and label content, and reject other activities", () =>
+  withServer(WS, async (c) => {
+    let r = await call(c, "read_course_activity", { course_id: 101, activity_id: 9 }); assert.ok(!r.err, r.text); assert.match(r.text, /Week 1 & Week 2/);
+    r = await call(c, "read_course_activity", { course_id: 101, activity_id: 10 }); assert.ok(!r.err, r.text); assert.match(r.text, /Bring & use notes/);
+    assert.ok((await call(c, "read_course_activity", { course_id: 101, activity_id: 8 })).err);
+    assert.ok((await call(c, "read_course_activity", { course_id: 102, activity_id: 9 })).err);
+  }));
+await test("announcements include post text, author, links and respect limit", () =>
+  withServer(WS, async (c) => {
+    const r = await call(c, "get_course_announcements", { course_id: 101, limit: 1 });
+    assert.ok(!r.err, r.text); assert.match(r.text, /Exam & policy/); assert.match(r.text, /Bring & use notes/);
+    assert.match(r.text, /Instructor/); assert.match(r.text, /mod\/forum\/discuss\.php\?d=45/); assert.doesNotMatch(r.text, /Welcome/);
+  }));
+await test("announcements report courses without a news forum", () =>
+  withServer(WS, async (c) => { const r = await call(c, "get_course_announcements", { course_id: 102 }); assert.ok(!r.err); assert.match(r.text, /No accessible announcements forum/); }));
+await test("announcements reject invalid limits", () =>
+  withServer(WS, async (c) => { assert.ok((await call(c, "get_course_announcements", { course_id: 101, limit: 0 })).err); }));
 await test("get_assignments incl. 'no due date'", () =>
   withServer(WS, async (c) => {
     const a = await call(c, "get_assignments", { course_id: 101 }); assert.match(a.text, /Sprint 1 Report — due/);

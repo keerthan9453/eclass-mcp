@@ -65,8 +65,11 @@ Claude Code: `claude mcp add eclass -e ECLASS_ICS_URL=... -- npx -y github:keert
 | `check_connection` | token | Confirms the token works; shows your name |
 | `list_courses` | token | Enrolled courses with ids |
 | `get_assignments(course_id)` | token | Assignments and due dates |
+| `get_course_announcements(course_id, limit?)` | token | Read recent course announcement posts, with dates, authors, and links |
 | `get_grades(course_id)` | token | Your grade items |
-| `get_course_contents(course_id)` | token | Sections, resources, activities |
+| `get_course_contents(course_id)` | token | Sections, resources, activities and activity IDs |
+| `read_course_activity(course_id, activity_id)` | token | Read text from a Page or Label activity |
+| `get_calendar_events(year, month, course_id?)` | token | Events from Moodle’s monthly calendar view |
 | `list_course_files(course_id, name_contains?)` | token | Files in a course (PDFs, slides, docs) with a `file_url` |
 | `outline_course_file(file_url)` | token | Page count, size and heading of each page (cheap first look) |
 | `search_course_file(file_url, query, context_lines?, max_results?)` | token | Only the lines matching `query` (use `\|` for alternatives), with page numbers |
@@ -102,3 +105,15 @@ npm test     # builds and runs 54 end-to-end scenarios against a mock eClass
 npm run demo # scripted walkthrough
 ```
 `dist/` is committed so `npx github:...` works without a build step. Run `npm run build` before committing source changes.
+
+## Remote HTTP access
+
+For a private hosted instance, set `MCP_TRANSPORT=http`, `MCP_AUTH_TOKEN` (a random secret of at least 32 bytes), and `ECLASS_WS_TOKEN` in your host's secret settings, then run `npm start`. The server listens on `PORT` (default 3000) and exposes a stateless Streamable HTTP endpoint at `/mcp`. Clients must send `Authorization: Bearer <MCP_AUTH_TOKEN>` on every request. Generate a separate secret with `openssl rand -hex 32`.
+
+Put the service behind HTTPS and only use a client that can supply the authorization header securely. Anyone with the MCP access token can read the eClass data available to the configured account. Do not put either token in a URL or commit it to the repository. Hosting providers may have difficulty reaching eClass if its firewall challenges their IP addresses. The default transport remains stdio when `MCP_TRANSPORT` is unset.
+
+## Cloudflare Workers
+
+The Worker entry point uses stateless Streamable HTTP and supports the same MCP tools using `fetch`. Deploy with Wrangler after signing in (`npx wrangler login`), then set the secrets with `npx wrangler secret put MCP_AUTH_TOKEN` and `npx wrangler secret put ECLASS_WS_TOKEN`. Generate a separate MCP access token with `openssl rand -hex 32`; enter the values at Wrangler's prompts, never in a command or URL. Deploy with `npx wrangler deploy` and connect to `https://<worker>.<account>.workers.dev/mcp` using the `Authorization: Bearer <MCP_AUTH_TOKEN>` header. For calendar-only access, set `ECLASS_ICS_URL` as a secret instead of the eClass token. Set other optional settings as Worker environment variables.
+
+Test locally with `node test/worker.mjs`. Cloudflare's runtime uses fetch rather than curl, so York's bot protection may challenge requests. PDF extraction may exceed free Worker resource limits. Both require testing against the actual account and Cloudflare deployment.

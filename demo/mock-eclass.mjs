@@ -32,7 +32,9 @@ const contents = {
   101: [{ name: "Week 1", modules: [
     { modname: "resource", name: "Syllabus.pdf", contents: [file("syllabus.pdf", 1)] },
     { modname: "folder", name: "Lecture material", contents: [file("scan.pdf", 2), file("notes.txt", 2), file("slides.pptx", 2)] },
-    { modname: "assign", name: "Sprint 1 Report" }] }],
+    { id: 8, modname: "assign", name: "Sprint 1 Report" },
+    { id: 9, modname: "page", name: "Schedule" },
+    { id: 10, modname: "label", name: "Exam note", description: "<p>Bring &amp; use notes</p>" }] }],
   102: [{ name: "General", modules: [{ modname: "forum", name: "Announcements" }] }],
 };
 
@@ -78,6 +80,19 @@ export function startMock() {
         return json({ events: all.filter(([, t]) => t >= from && t <= to).map(([name, timesort, shortname]) => ({ name, timesort, course: { shortname } })) });
       }
       if (f === "core_enrol_get_users_courses") return json(p.get("userid") === "42" ? courses : []);
+      if (f === "core_calendar_get_calendar_monthly_view") {
+        const event = { id: 1, name: "Instructor event", eventtype: "course", timestart: 1780500000, description: "<p>Bring notes</p>", course: { fullname: "EECS 2311" } };
+        return json({ weeks: [{ days: [{ events: [event] }, { events: [event] }] }] });
+      }
+      if (f === "mod_page_get_pages_by_courses") return json({ pages: cid === 101 ? [{ coursemodule: 9, name: "Schedule", content: "<p>Week 1 &amp; Week 2</p>" }] : [], warnings: [] });
+      if (f === "mod_forum_get_forums_by_courses") return json(cid === 101 ? [{ id: 17, course: 101, type: "news" }, { id: 18, course: 101, type: "general" }] : []);
+      if (f === "mod_forum_get_forum_discussions" || f === "mod_forum_get_forum_discussions_paginated") {
+        if (p.get("forumid") !== "17") return json({ exception: "moodle_exception", errorcode: "invalidforum", message: "Wrong forum" });
+        return json({ discussions: [
+          { discussion: 45, subject: "Exam & policy", message: "<p>Bring &amp; use notes.</p><p>No calculators.</p>", created: 1720000000, timemodified: 1720000100, userfullname: "Instructor" },
+          { discussion: 44, subject: "Welcome", message: "<p>Welcome</p>", created: 1710000000, timemodified: 1710000100 }
+        ].slice(0, Number(p.get("perpage"))), warnings: [] });
+      }
       if (f === "mod_assign_get_assignments") return json({ courses: [{ id: cid, assignments: assignments[cid] ?? [] }] });
       if (f === "gradereport_user_get_grade_items") return json({ usergrades: [{ gradeitems: grades[cid] ?? [] }] });
       if (f === "core_course_get_contents") return json(contents[cid] ?? []);

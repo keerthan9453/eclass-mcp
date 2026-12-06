@@ -22,7 +22,8 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "pdf-lib": "^1.17.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "wrangler": "^4.171.0"
   },
   "type": "module",
   "bin": {

@@ -1,3 +1,6 @@
 node_modules/
 .env
 *.log
+
+.wrangler/
+.eclass-mcp-access-token
