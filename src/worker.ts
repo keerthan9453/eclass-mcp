@@ -30,7 +30,10 @@ export default {
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await server.connect(transport);
-      return await transport.handleRequest(request);
+      const response = await transport.handleRequest(request);
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "no-store");
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     } catch {
       return new Response('Internal server error', { status: 500 });
     } finally {

@@ -5,6 +5,7 @@ const FILES = {
   "syllabus.pdf": ["application/pdf", fs.readFileSync(new URL("./syllabus.pdf", import.meta.url))],
   "scan.pdf": ["application/pdf", fs.readFileSync(new URL("./scanned.pdf", import.meta.url))],
   "notes.txt": ["text/plain", Buffer.from("Week 1 notes: bring a laptop.")],
+  "stream.txt": ["text/plain", Buffer.alloc(2048, "x")],
   "slides.pptx": ["application/vnd.openxmlformats-officedocument.presentationml.presentation", Buffer.from("PK fake")],
 };
 
@@ -27,15 +28,17 @@ const grades = {
 };
 let BASE = "";
 const file = (name, id) => ({ type: "file", filename: name, mimetype: FILES[name][0], filesize: FILES[name][1].length,
-  get fileurl() { return `${BASE}/webservice/pluginfile.php/${id}/mod_resource/content/0/${name}?forcedownload=1`; } });
+  get fileurl() { return `${BASE}/webservice/pluginfile.php/${id}/mod_resource/content/0/${name}?forcedownload=1&token=${GOOD_TOKEN}`; } });
 const contents = {
   101: [{ name: "Week 1", modules: [
     { modname: "resource", name: "Syllabus.pdf", contents: [file("syllabus.pdf", 1)] },
-    { modname: "folder", name: "Lecture material", contents: [file("scan.pdf", 2), file("notes.txt", 2), file("slides.pptx", 2)] },
+    { modname: "folder", name: "Lecture material", contents: [file("scan.pdf", 2), file("notes.txt", 2), file("stream.txt", 2), file("slides.pptx", 2)] },
     { id: 8, modname: "assign", name: "Sprint 1 Report" },
     { id: 9, modname: "page", name: "Schedule" },
     { id: 10, modname: "label", name: "Exam note", description: "<p>Bring &amp; use notes</p>" }] }],
-  102: [{ name: "General", modules: [{ modname: "forum", name: "Announcements" }] }],
+  102: [{ name: "General", modules: [{ modname: "forum", name: "Announcements" }] },
+    { name: "Assessment", summary: "<p>Exam &amp; assignments</p><table><tr><td>Exam</td><td>50%</td></tr><tr><td>Labs</td><td>50%</td></tr></table>", modules: [] },
+    { name: "Empty section", summary: "", modules: [] }],
 };
 
 const ics = (secs) => new Date(secs * 1000).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
@@ -60,7 +63,9 @@ export function startMock() {
       if (url.searchParams.get("token") !== GOOD_TOKEN) { res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ error: "Invalid token - token not found", errorcode: "invalidtoken" })); }
       const f = FILES[url.pathname.split("/").pop()];
       if (!f) { res.statusCode = 404; return res.end("not found"); }
-      res.setHeader("content-type", f[0]); return res.end(f[1]);
+      res.setHeader("content-type", f[0]);
+      if (url.pathname.endsWith("/stream.txt")) { res.write(f[1].subarray(0, 1024)); return res.end(f[1].subarray(1024)); }
+      return res.end(f[1]);
     }
     if (url.pathname === "/capture") { let b = ""; for await (const c of req) b += c; captured.push(b); res.end("{}"); return; }
     if (url.pathname === "/webservice/rest/server.php") {

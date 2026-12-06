@@ -14,6 +14,8 @@ export function createMcpServer(env) {
     const ICS_URL = env.ECLASS_ICS_URL;
     const TOKEN = env.ECLASS_WS_TOKEN;
     const TIMEOUT_MS = Number(env.ECLASS_TIMEOUT_MS ?? 15000);
+    if (!Number.isFinite(TIMEOUT_MS) || TIMEOUT_MS <= 0)
+        throw new Error("ECLASS_TIMEOUT_MS must be a positive number.");
     function isLocal(u) {
         return ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
     }
@@ -149,6 +151,8 @@ export function createMcpServer(env) {
     }
     // ---- Binary download (course files) ----
     const MAX_FILE_MB = Number(env.ECLASS_MAX_FILE_MB ?? 25);
+    if (!Number.isFinite(MAX_FILE_MB) || MAX_FILE_MB <= 0)
+        throw new Error("ECLASS_MAX_FILE_MB must be a positive number.");
     async function curlDownload(url) {
         const dir = await mkdtemp(join(tmpdir(), "eclass-mcp-"));
         const out = join(dir, "file");
@@ -174,11 +178,36 @@ export function createMcpServer(env) {
         }
     }
     async function fetchDownload(url) {
-        const res = await safeFetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(Math.max(60000, TIMEOUT_MS)) }, true);
-        const bytes = Buffer.from(await res.arrayBuffer());
-        if (bytes.length > MAX_FILE_MB * 1024 * 1024)
-            throw new Error(`File is larger than ${MAX_FILE_MB} MB (ECLASS_MAX_FILE_MB).`);
-        return { status: res.status, contentType: res.headers.get("content-type") ?? "unknown", bytes };
+        const res = await safeFetch(url, { headers: { "user-agent": env.ECLASS_USER_AGENT ?? UA }, signal: AbortSignal.timeout(Math.max(60000, TIMEOUT_MS)) }, true);
+        const maxBytes = MAX_FILE_MB * 1024 * 1024;
+        const tooLarge = () => new Error(`File is larger than ${MAX_FILE_MB} MB (ECLASS_MAX_FILE_MB).`);
+        const length = Number(res.headers.get("content-length"));
+        if (length > maxBytes) {
+            await res.body?.cancel();
+            throw tooLarge();
+        }
+        const chunks = [];
+        let size = 0;
+        if (res.body) {
+            const reader = res.body.getReader();
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done)
+                        break;
+                    size += value.byteLength;
+                    if (size > maxBytes) {
+                        await reader.cancel();
+                        throw tooLarge();
+                    }
+                    chunks.push(value);
+                }
+            }
+            finally {
+                reader.releaseLock();
+            }
+        }
+        return { status: res.status, contentType: res.headers.get("content-type") ?? "unknown", bytes: Buffer.concat(chunks, size) };
     }
     async function downloadFile(url) {
         if ((env.ECLASS_TRANSPORT ?? "curl") === "fetch")
@@ -499,7 +528,17 @@ export function createMcpServer(env) {
                             if (q && !label.toLowerCase().includes(q))
                                 continue;
                             const kb = f.filesize ? ` ${(f.filesize / 1024).toFixed(0)} KB` : "";
-                            rows.push(`- ${label} (${f.mimetype ?? "unknown"}${kb})\n  file_url: ${f.fileurl}`);
+                            let safeFileUrl;
+                            try {
+                                safeFileUrl = new URL(f.fileurl);
+                                if (safeFileUrl.origin !== assertSafeUrl(BASE, "ECLASS_BASE_URL").origin || !/\/(webservice\/)?pluginfile\.php\//.test(safeFileUrl.pathname))
+                                    continue;
+                                safeFileUrl.searchParams.delete("token");
+                            }
+                            catch {
+                                continue;
+                            }
+                            rows.push(`- ${label} (${f.mimetype ?? "unknown"}${kb})\n  file_url: ${safeFileUrl.toString()}`);
                         }
                 return text(rows.length ? rows.join("\n") : "No downloadable files found" + (q ? ` matching "${name_contains}".` : "."));
             }
@@ -623,13 +662,19 @@ export function createMcpServer(env) {
             }
         });
         server.registerTool("get_course_contents", {
-            description: "List the sections and activities/resources in a course.",
+            description: "List course sections, their summary text, and activities/resources.",
             inputSchema: { course_id: z.number().int() },
         }, async ({ course_id }) => {
             try {
                 const sections = await ws("core_course_get_contents", { courseid: course_id });
                 return text(sections
-                    .map((s) => `## ${s.name}\n` + (s.modules ?? []).map((m) => `- [${m.modname}] ${m.name} (activity_id: ${m.id})`).join("\n"))
+                    .map((s) => {
+                    const summary = plainHtml(String(s.summary ?? "")
+                        .replace(/<\/t[dh]\s*>/gi, " | ")
+                        .replace(/<\/tr\s*>|<\/h[1-6]\s*>/gi, "\n"));
+                    const activities = (s.modules ?? []).map((m) => `- [${m.modname}] ${m.name} (activity_id: ${m.id})`).join("\n");
+                    return [`## ${s.name}`, summary, activities].filter(Boolean).join("\n");
+                })
                     .join("\n\n"));
             }
             catch (e) {

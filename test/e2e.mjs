@@ -133,6 +133,14 @@ await test("get_grades incl. course total row and empty course", () =>
   }));
 await test("get_course_contents", () =>
   withServer(WS, async (c) => { assert.match((await call(c, "get_course_contents", { course_id: 101 })).text, /## Week 1\n- \[resource\] Syllabus.pdf/); }));
+await test("course contents include section summaries, including sections without activities", () =>
+  withServer(WS, async (c) => {
+    const r = await call(c, "get_course_contents", { course_id: 102 });
+    assert.ok(!r.err, r.text);
+    assert.match(r.text, /## Assessment\nExam & assignments/);
+    assert.match(r.text, /Exam \| 50%/); assert.match(r.text, /Labs \| 50%/);
+    assert.match(r.text, /## Empty section/);
+  }));
 await test("unknown course → empty result, not a crash", () =>
   withServer(WS, async (c) => { assert.ok(!(await call(c, "get_assignments", { course_id: 999 })).err); }));
 await test("wrong course_id type rejected by schema", () =>
@@ -213,6 +221,11 @@ await test("non-webservice pluginfile URL is rewritten to the token endpoint", (
 await test("file over ECLASS_MAX_FILE_MB is refused", () =>
   withServer({ ...WS, ECLASS_MAX_FILE_MB: "0.0005" }, async (c) => {
     const r = await call(c, "read_course_file", { file_url: await fileUrl(c, "syllabus.pdf") });
+    assert.ok(r.err && /larger than/.test(r.text), r.text);
+  }));
+await test("fetch enforces file size limits on streamed responses", () =>
+  withServer({ ...WS, ECLASS_TRANSPORT: "fetch", ECLASS_MAX_FILE_MB: "0.0005" }, async (c) => {
+    const r = await call(c, "read_course_file", { file_url: await fileUrl(c, "stream.txt") });
     assert.ok(r.err && /larger than/.test(r.text), r.text);
   }));
 await test("bad token on file download gives an error without leaking token", () =>

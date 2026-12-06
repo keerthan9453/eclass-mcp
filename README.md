@@ -67,7 +67,7 @@ Claude Code: `claude mcp add eclass -e ECLASS_ICS_URL=... -- npx -y github:keert
 | `get_assignments(course_id)` | token | Assignments and due dates |
 | `get_course_announcements(course_id, limit?)` | token | Read recent course announcement posts, with dates, authors, and links |
 | `get_grades(course_id)` | token | Your grade items |
-| `get_course_contents(course_id)` | token | Sections, resources, activities and activity IDs |
+| `get_course_contents(course_id)` | token | Sections, summary text, resources, activities and activity IDs |
 | `read_course_activity(course_id, activity_id)` | token | Read text from a Page or Label activity |
 | `get_calendar_events(year, month, course_id?)` | token | Events from Moodle’s monthly calendar view |
 | `list_course_files(course_id, name_contains?)` | token | Files in a course (PDFs, slides, docs) with a `file_url` |

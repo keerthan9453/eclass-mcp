@@ -28,6 +28,7 @@ if (process.env.MCP_TRANSPORT === "http") {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be a valid TCP port.");
   const expected = Buffer.from(`Bearer ${key}`);
   createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const supplied = Buffer.from(req.headers.authorization ?? "");
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
       res.writeHead(401, { "WWW-Authenticate": "Bearer", "Cache-Control": "no-store" }).end();
