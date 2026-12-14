@@ -58,6 +58,9 @@ Gets you courses, assignments, grades, course contents and deadlines. It works o
 ```
 Claude Code: `claude mcp add eclass -e ECLASS_ICS_URL=... -- npx -y github:keerthan9453/eclass-mcp`
 
+## Requirements
+Node.js 20 or newer (check with `node -v`), and `curl` (built into macOS). If your MCP client finds an older Node first (for example from conda or nvm), point its `"command"` at the full path of a newer `npx`.
+
 ## Tools
 | Tool | Needs | Description |
 |---|---|---|

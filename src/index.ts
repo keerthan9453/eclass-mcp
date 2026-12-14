@@ -6,7 +6,16 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ical from "node-ical";
+
+// Node 20+ is required (some libraries use newer JavaScript). Say so clearly instead of crashing later.
+{
+  const major = Number(process.versions.node.split(".")[0]);
+  if (major < 20) {
+    console.error(`eclass-mcp needs Node.js 20 or newer, but it was started with Node ${process.versions.node} (${process.execPath}).\n` +
+      "Install the current LTS from https://nodejs.org, or point your MCP client's \"command\" at a newer node/npx.");
+    process.exit(1);
+  }
+}
 
 // `setup`: guided token setup (see src/setup.ts). Runs instead of the MCP server.
 if (process.argv[2] === "setup") {
@@ -283,6 +292,7 @@ server.registerTool(
       if (!(res.status >= 200 && res.status < 300)) throw new Error(`HTTP ${res.status} (the export URL may have been regenerated or expired, or blocked by a firewall challenge)`);
       const body = res.text;
       if (!body.includes("BEGIN:VCALENDAR")) throw new Error("Response was not an ICS calendar (got a login page?).");
+      const { default: ical } = await import("node-ical");
       const events = ical.sync.parseICS(body);
       const now = Date.now();
       const end = now + days * 86400_000;
