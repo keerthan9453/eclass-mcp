@@ -3,9 +3,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { loadToken, saveToken, deleteToken, credentialsPath } from "./credentials.js";
 // Node 20+ is required (some libraries use newer JavaScript). Say so clearly instead of crashing later.
 {
     const major = Number(process.versions.node.split(".")[0]);
@@ -33,9 +35,14 @@ if (process.argv.includes("--demo")) {
 // ECLASS_BASE_URL   e.g. https://eclass.yorku.ca
 // ECLASS_ICS_URL    private calendar export URL (Calendar > Import or export calendars)
 // ECLASS_WS_TOKEN   Moodle web service token (optional, enables API tools)
-const BASE = (process.env.ECLASS_BASE_URL ?? "https://eclass.yorku.ca").replace(/\/$/, "");
-const ICS_URL = process.env.ECLASS_ICS_URL;
-const TOKEN = process.env.ECLASS_WS_TOKEN;
+// Empty values, or "${user_config...}" placeholders left by an extension's settings, count as unset.
+const clean = (v) => { const t = v?.trim(); return t && !t.startsWith("${") ? t : undefined; };
+const BASE = (clean(process.env.ECLASS_BASE_URL) ?? "https://eclass.yorku.ca").replace(/\/$/, "");
+const ICS_URL = clean(process.env.ECLASS_ICS_URL);
+const ENV_TOKEN = clean(process.env.ECLASS_WS_TOKEN);
+// A token in the environment/settings wins; otherwise use the one connect_eclass saved on this computer.
+let TOKEN = ENV_TOKEN ?? loadToken(BASE);
+const NOT_CONNECTED = 'Not connected to eClass yet. Ask Claude to "connect my eClass" (the connect_eclass tool), or set ECLASS_WS_TOKEN.';
 const TIMEOUT_MS = Number(process.env.ECLASS_TIMEOUT_MS ?? 15000);
 function isLocal(u) {
     return ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
@@ -53,9 +60,9 @@ function assertSafeUrl(raw, label) {
     return u;
 }
 // Never leak secrets in error text
-const scrub = (m) => {
+const scrub = (m, ...extra) => {
     let out = m;
-    for (const secret of [TOKEN, ICS_URL])
+    for (const secret of [TOKEN, ICS_URL, ...extra])
         if (secret && secret.length >= 8)
             out = out.split(secret).join("[redacted]");
     return out;
@@ -132,12 +139,12 @@ async function httpRequest(url, body) {
     }
 }
 // ---- Moodle web service helper (read-only) ----
-async function ws(wsfunction, params = {}) {
-    if (!TOKEN)
-        throw new Error("ECLASS_WS_TOKEN is not set.");
+async function ws(wsfunction, params = {}, token = TOKEN) {
+    if (!token)
+        throw new Error(NOT_CONNECTED);
     assertSafeUrl(BASE, "ECLASS_BASE_URL");
     const form = new URLSearchParams({
-        wstoken: TOKEN,
+        wstoken: token,
         wsfunction,
         moodlewsrestformat: "json",
         ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
@@ -217,6 +224,8 @@ async function downloadFile(url) {
 }
 // Only ever send the token to this eClass site's own file endpoint.
 function eclassFileUrl(raw) {
+    if (!TOKEN)
+        throw new Error(NOT_CONNECTED);
     const base = assertSafeUrl(BASE, "ECLASS_BASE_URL");
     let u;
     try {
@@ -276,7 +285,7 @@ function stripRepeated(pages) {
 }
 const TEXT_TYPES = /^(text\/|application\/(json|xml|csv))/;
 const fmtDate = (d) => new Date(d).toLocaleString("en-CA", { timeZone: "America/Toronto", dateStyle: "medium", timeStyle: "short" });
-const server = new McpServer({ name: "eclass", version: "0.1.0" });
+const server = new McpServer({ name: "eclass", version: "0.2.0" });
 // ---- ICS tools ----
 server.registerTool("get_upcoming_deadlines", {
     description: "List upcoming eClass deadlines (assignments, quizzes). Uses the web service token if set, otherwise the exported ICS calendar feed.",
@@ -300,7 +309,7 @@ server.registerTool("get_upcoming_deadlines", {
         }
     }
     if (!ICS_URL)
-        return fail("Set ECLASS_WS_TOKEN, or ECLASS_ICS_URL (eClass: Calendar > Import or export calendars > Export).");
+        return fail(NOT_CONNECTED + " (Or set ECLASS_ICS_URL to your eClass calendar export link.)");
     try {
         assertSafeUrl(ICS_URL, "ECLASS_ICS_URL");
         const res = await httpRequest(ICS_URL);
@@ -325,9 +334,9 @@ server.registerTool("get_upcoming_deadlines", {
         return fail(`Failed to read ICS feed: ${scrub(String(e.message))}`);
     }
 });
-// ---- Web service tools (registered only if a token is configured) ----
-if (TOKEN) {
-    let userId;
+// ---- Web service tools (always listed; they explain how to connect if there is no token yet) ----
+let userId;
+{
     const getUserId = async () => (userId ??= (await ws("core_webservice_get_site_info")).userid);
     server.registerTool("check_connection", { description: "Verify the eClass web service token works and show the signed-in user.", inputSchema: {} }, async () => {
         try {
@@ -532,6 +541,132 @@ if (TOKEN) {
         }
     });
 }
+let connectSession;
+const TEST_LINK = process.env.ECLASS_SETUP_TEST_LINK; // lets the test suite skip the browser and macOS steps
+async function endConnectSession() {
+    const s = connectSession;
+    connectSession = undefined;
+    if (!s)
+        return;
+    if (s.timer)
+        clearTimeout(s.timer);
+    const c = await import("./catcher.js");
+    if (s.app)
+        await c.run(c.LSREGISTER, ["-u", s.app]).catch(() => undefined);
+    if (s.work)
+        await rm(s.work, { recursive: true, force: true }).catch(() => undefined);
+}
+server.registerTool("connect_eclass", {
+    description: "Step 1 of connecting this tool to the user's eClass account. Only call this when the user asks to connect, sign in, or set up eClass, or after a tool said it is not connected. " +
+        "It opens eClass in the user's browser so they can sign in, and prepares a small helper on their Mac that will receive the token. " +
+        "After the user says they are signed in, call connect_eclass_finish. The token is saved only on this computer and never shown.",
+    inputSchema: {
+        browser: z.enum(["chrome", "brave", "firefox", "edge", "arc", "vivaldi", "opera", "safari"]).optional()
+            .describe("Browser to use. Default: the first installed of Chrome, Brave, Firefox, Edge, Arc, Vivaldi, Opera (Safari usually cannot hand the token over)."),
+    },
+}, async ({ browser }) => {
+    try {
+        await endConnectSession();
+        const passport = process.env.ECLASS_SETUP_PASSPORT ?? randomBytes(8).toString("hex");
+        if (TEST_LINK) {
+            connectSession = { passport, launched: false };
+            return text("Test mode: browser step skipped. Call connect_eclass_finish.");
+        }
+        if (process.platform !== "darwin")
+            return fail("Automatic connection currently works on macOS only. On Windows or Linux, follow the manual steps at " +
+                "https://github.com/keerthan9453/eclass-mcp#manual-token-windows-linux and paste the token into this extension's settings.");
+        const c = await import("./catcher.js");
+        await c.removeStaleHelpers();
+        const work = c.SETUP_DIR();
+        await mkdir(work, { recursive: true });
+        const inbox = join(work, "link.txt");
+        const app = await c.installCatcher(work, inbox);
+        const used = await c.openInBrowser(`${BASE}/my/`, browser);
+        // Remove the helper after 15 minutes if the user never finishes.
+        const timer = setTimeout(() => { endConnectSession(); }, 15 * 60_000);
+        timer.unref();
+        connectSession = { passport, app, work, inbox, browser: used, launched: false, timer };
+        const nice = used[0][0].toUpperCase() + used[0].slice(1);
+        const moodle = (await c.moodleAppInstalled()) ? " Note: the Moodle app is installed on this Mac; if it opens instead of the helper, close it and try again." : "";
+        return text(`Opened eClass in ${nice}. Ask the user to sign in with Passport York until they see their eClass Dashboard, keep that tab in front, ` +
+            `and tell you when they're done. Then call connect_eclass_finish.` +
+            (used[0] === "safari" ? " Warning: Safari usually can't hand the token over; if finishing fails, retry with browser: \"chrome\", \"brave\" or \"firefox\"." : "") + moodle);
+    }
+    catch (e) {
+        await endConnectSession();
+        return fail(`Could not start connecting: ${scrub(String(e.message))}`);
+    }
+});
+server.registerTool("connect_eclass_finish", {
+    description: "Step 2 of connecting to eClass, after connect_eclass and after the user has signed in. Loads the token link in their signed-in browser tab; " +
+        "the browser asks to open \"eClass MCP Login\" and the user must click Open. Waits about 40 seconds. If it returns 'still waiting', " +
+        "relay its instructions to the user and call it again when they say they clicked Open.",
+    inputSchema: {},
+}, async () => {
+    const s = connectSession;
+    if (!s)
+        return fail("No connection in progress. Call connect_eclass first.");
+    const launch = `${BASE}/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=${s.passport}&urlscheme=moodlemobile`;
+    let candidate;
+    try {
+        const c = await import("./catcher.js");
+        let link;
+        if (TEST_LINK) {
+            link = TEST_LINK;
+        }
+        else {
+            // Every attempt: make sure our helper is the one that receives the link, then (re)load it in the signed-in tab.
+            await c.run(c.LSREGISTER, ["-f", s.app]).catch(() => undefined);
+            await c.setDefaultHandler(c.BUNDLE_ID);
+            const [name, id] = s.browser;
+            if (!(await c.openInSameTab(name, launch)))
+                await c.run("open", ["-b", id, launch]).catch(() => undefined);
+            s.launched = true;
+            const fromThisRun = (l) => { try {
+                return c.decodeLaunchLink(l, BASE, s.passport).signatureOk;
+            }
+            catch {
+                return false;
+            } };
+            link = await c.waitForFile(s.inbox, 40_000, undefined, fromThisRun).catch(() => undefined);
+        }
+        if (!link) {
+            const nice = s.browser[0][0].toUpperCase() + s.browser[0].slice(1);
+            return text("Still waiting for the token. Tell the user:\n" +
+                `1. In ${nice}, click Open (or Allow) if it asks to open "eClass MCP Login".\n` +
+                "2. If nothing appeared, paste this link into the signed-in eClass tab, then click Open:\n" +
+                `   ${launch}\n` +
+                `3. If ${nice} shows an error page instead, try another browser (call connect_eclass with a different browser).\n` +
+                "Then call connect_eclass_finish again.");
+        }
+        const { token, signatureOk } = c.decodeLaunchLink(link, BASE, s.passport);
+        candidate = token;
+        if (!signatureOk)
+            throw new Error("The link was not created for this connection attempt, so it was not trusted. Start again with connect_eclass.");
+        const info = await ws("core_webservice_get_site_info", {}, token);
+        saveToken(BASE, token, info.fullname);
+        TOKEN = ENV_TOKEN ?? token;
+        userId = undefined;
+        await endConnectSession();
+        const note = ENV_TOKEN ? " Note: a token is also set in this server's settings/environment, and that one is used instead." : "";
+        return text(`Connected to ${info.sitename} as ${info.fullname}. The token is saved only on this computer (${credentialsPath()}) and was not shown.${note}`);
+    }
+    catch (e) {
+        await endConnectSession();
+        return fail(`Connecting failed: ${scrub(String(e.message), candidate)} Start again with connect_eclass.`);
+    }
+});
+server.registerTool("disconnect_eclass", {
+    description: "Forget the eClass token saved on this computer by connect_eclass. Only call when the user asks to disconnect or sign out.",
+    inputSchema: {},
+}, async () => {
+    const removed = deleteToken(BASE);
+    TOKEN = ENV_TOKEN;
+    userId = undefined;
+    return text((removed ? "Removed the saved eClass token from this computer." : "No saved eClass token was found on this computer.") +
+        (ENV_TOKEN ? " A token is still set in this server's settings/environment; remove it there too." : "") +
+        " This does not revoke the token at York; to do that, contact York's eClass support.");
+});
 await server.connect(new StdioServerTransport());
 console.error(`eclass MCP running (ICS: ${ICS_URL ? "on" : "off"}, API: ${TOKEN ? "on" : "off"})`);
 // Exit when the client disconnects (otherwise the --demo mock server would keep the process alive).

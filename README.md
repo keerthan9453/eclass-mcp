@@ -4,8 +4,24 @@ A **read-only** [MCP](https://modelcontextprotocol.io) server for York Universit
 
 > Unofficial; not affiliated with York University. Your own account only. Check York's acceptable-use policy.
 
-## Try it in 10 seconds (no login needed)
+## Install (easiest): Claude Desktop extension
 
+No Terminal, no config files, no Node.js install.
+
+1. Download **[eclass-mcp.mcpb](https://github.com/keerthan9453/eclass-mcp/releases/latest/download/eclass-mcp.mcpb)**.
+2. Double-click it to open it in Claude Desktop, then click **Install**. (Or: Claude Desktop → Settings → Extensions → Advanced settings → Install Extension…)
+3. In a new chat, ask Claude: **"connect my eClass"**. Your browser opens eClass: sign in with Passport York, tell Claude you're done, and click **Open** when the browser asks to open "eClass MCP Login".
+4. Ask away: *"what's due this week?"*, *"find the exam dates in the EECS 3221 syllabus"*.
+
+The token is saved only on your computer (in a file only you can read) and is never shown. Ask Claude to "disconnect eClass" to remove it.
+Automatic connection works on **macOS** with Chrome, Brave, Firefox, Edge, Arc, Vivaldi or Opera (not Safari). On **Windows**, get a token with the [manual steps](#manual-token-windows-linux) and paste it into the extension's settings.
+
+## Try it in 10 seconds (no login needed)
+```bash
+npx -y github:keerthan9453/eclass-mcp --demo
+```
+
+## Other ways to install
 
 ### Web service token ( Preffered and Automated )
 
@@ -19,7 +35,9 @@ Setup opens eClass in Chrome, Brave, Firefox, Edge, Arc, Vivaldi or Opera (which
 
 Options: `--browser chrome|brave|firefox|edge|arc|vivaldi|opera|safari`, `--site https://your.moodle.site`, `--config /path/to/config.json`.
 
-**Manual steps** (Windows/Linux, or if the setup command doesn't work):
+### Manual token (Windows/Linux)
+
+Use these steps on Windows or Linux, or if the setup command doesn't work.
 
 Gets you courses, assignments, grades, course contents and deadlines. It works only if your school allows Moodle's mobile service (York does). Use **Chrome, Brave or Edge**: Safari doesn't show the request you need.
 
@@ -64,6 +82,8 @@ Node.js 20 or newer (check with `node -v`), and `curl` (built into macOS). If yo
 ## Tools
 | Tool | Needs | Description |
 |---|---|---|
+| `connect_eclass(browser?)`, `connect_eclass_finish()` | — | Connect from inside Claude: opens eClass to sign in, catches the token, saves it on this computer (macOS) |
+| `disconnect_eclass()` | — | Forget the saved token |
 | `get_upcoming_deadlines(days)` | token or ICS | Deadlines in the next N days (1–365, default 14). Uses the token if set, else the calendar feed |
 | `check_connection` | token | Confirms the token works; shows your name |
 | `list_courses` | token | Enrolled courses with ids |
@@ -101,7 +121,9 @@ The ICS URL and token grant access to your account. Keep them in your MCP client
 ## Development
 ```bash
 npm install
-npm test     # builds and runs 54 end-to-end scenarios against a mock eClass
+npm test     # builds and runs 59 end-to-end scenarios against a mock eClass
 npm run demo # scripted walkthrough
 ```
 `dist/` is committed so `npx github:...` works without a build step. Run `npm run build` before committing source changes.
+
+Build the Claude Desktop extension with `npm run pack:mcpb` (writes `build/eclass-mcp.mcpb`).

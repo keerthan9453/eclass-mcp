@@ -1,0 +1,69 @@
+{
+  "manifest_version": "0.2",
+  "name": "eclass-mcp",
+  "display_name": "York eClass",
+  "version": "0.2.0",
+  "description": "Read your York University eClass (Moodle) courses, deadlines, grades and course PDFs in Claude. Read-only.",
+  "long_description": "Unofficial. After installing, ask Claude to \"connect my eClass\": your browser opens eClass, you sign in with Passport York and click Open, and the token is saved only on your computer. Then ask things like \"what's due this week?\" or \"find the exam dates in the EECS 3221 syllabus\". Automatic connection works on macOS; on Windows, paste a token into the settings (see the README).",
+  "author": { "name": "Keerthan Devera", "url": "https://github.com/keerthan9453" },
+  "repository": { "type": "git", "url": "https://github.com/keerthan9453/eclass-mcp" },
+  "homepage": "https://github.com/keerthan9453/eclass-mcp",
+  "support": "https://github.com/keerthan9453/eclass-mcp/issues",
+  "license": "MIT",
+  "keywords": ["moodle", "eclass", "york university", "lms", "education"],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js"],
+      "env": {
+        "ECLASS_BASE_URL": "${user_config.site}",
+        "ECLASS_WS_TOKEN": "${user_config.token}",
+        "ECLASS_ICS_URL": "${user_config.ics_url}"
+      }
+    }
+  },
+  "user_config": {
+    "site": {
+      "type": "string",
+      "title": "eClass / Moodle address",
+      "description": "Leave as is for York University.",
+      "default": "https://eclass.yorku.ca",
+      "required": false
+    },
+    "token": {
+      "type": "string",
+      "title": "Token (optional)",
+      "description": "Leave blank and ask Claude to \"connect my eClass\". Only paste a token here if you got one manually (for example on Windows).",
+      "sensitive": true,
+      "required": false
+    },
+    "ics_url": {
+      "type": "string",
+      "title": "Calendar export link (optional)",
+      "description": "Only needed if you don't connect with a token: eClass > Calendar > Import or export calendars > Export.",
+      "sensitive": true,
+      "required": false
+    }
+  },
+  "tools": [
+    { "name": "connect_eclass", "description": "Connect to your eClass account (opens your browser to sign in)" },
+    { "name": "connect_eclass_finish", "description": "Finish connecting after you sign in" },
+    { "name": "disconnect_eclass", "description": "Forget the token saved on this computer" },
+    { "name": "check_connection", "description": "Show which eClass account is connected" },
+    { "name": "list_courses", "description": "List your courses" },
+    { "name": "get_upcoming_deadlines", "description": "Deadlines in the next N days" },
+    { "name": "get_assignments", "description": "Assignments and due dates for a course" },
+    { "name": "get_grades", "description": "Your grades for a course" },
+    { "name": "get_course_contents", "description": "Sections and activities in a course" },
+    { "name": "list_course_files", "description": "Files in a course" },
+    { "name": "search_course_file", "description": "Find text inside a course PDF" },
+    { "name": "outline_course_file", "description": "Page headings of a course PDF" },
+    { "name": "read_course_file", "description": "Read pages of a course PDF" }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": { "node": ">=20.0.0" }
+  }
+}

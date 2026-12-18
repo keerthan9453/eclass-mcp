@@ -9,10 +9,11 @@ import os from "node:os";
 
 const { server, base } = await startMock();
 const ENTRY = new URL("../dist/index.js", import.meta.url).pathname;
+const NO_CREDS = (await import("node:os")).tmpdir() + "/eclass-test-no-creds-" + process.pid + ".json";
 let pass = 0, failed = 0;
 
 async function withServer(env, fn) {
-  const t = new StdioClientTransport({ command: "node", args: [ENTRY], env: { PATH: process.env.PATH, ...env }, stderr: "pipe" });
+  const t = new StdioClientTransport({ command: "node", args: [ENTRY], env: { PATH: process.env.PATH, ECLASS_CREDENTIALS_FILE: NO_CREDS, ...env }, stderr: "pipe" });
   const c = new Client({ name: "test", version: "0" });
   await c.connect(t);
   try { await fn(c); } finally { await c.close(); }
@@ -28,11 +29,18 @@ const ICS = (t) => `${base}/calendar/export_execute.php?authtoken=${t}`;
 const names = async (c) => (await c.listTools()).tools.map((t) => t.name).sort();
 
 console.log("No configuration");
-await test("only the ICS tool is exposed; clear error telling user what to set", () =>
+await test("all tools listed; each explains how to connect", () =>
   withServer({}, async (c) => {
-    assert.deepEqual(await names(c), ["get_upcoming_deadlines"]);
+    assert.ok((await names(c)).includes("connect_eclass"));
     const r = await call(c, "get_upcoming_deadlines");
-    assert.ok(r.err && /ECLASS_ICS_URL/.test(r.text) && /ECLASS_WS_TOKEN/.test(r.text));
+    assert.ok(r.err && /connect my eClass/.test(r.text) && /ECLASS_ICS_URL/.test(r.text), r.text);
+    const k = await call(c, "list_courses");
+    assert.ok(k.err && /connect_eclass/.test(k.text), k.text);
+  }));
+await test("blank and ${user_config...} placeholder settings count as unset", () =>
+  withServer({ ECLASS_WS_TOKEN: "${user_config.token}", ECLASS_ICS_URL: "", ECLASS_BASE_URL: "  " }, async (c) => {
+    const r = await call(c, "check_connection");
+    assert.ok(r.err && /Not connected/.test(r.text), r.text);
   }));
 
 console.log("ICS calendar only");
@@ -88,7 +96,7 @@ console.log("Moodle web service (token)");
 const WS = { ECLASS_BASE_URL: base, ECLASS_WS_TOKEN: GOOD_TOKEN };
 await test("all tools exposed when token set", () =>
   withServer(WS, async (c) => {
-    assert.deepEqual(await names(c), ["check_connection", "get_assignments", "get_course_contents", "get_grades", "get_upcoming_deadlines", "list_course_files", "list_courses", "outline_course_file", "read_course_file", "search_course_file"]);
+    assert.deepEqual(await names(c), ["check_connection", "connect_eclass", "connect_eclass_finish", "disconnect_eclass", "get_assignments", "get_course_contents", "get_grades", "get_upcoming_deadlines", "list_course_files", "list_courses", "outline_course_file", "read_course_file", "search_course_file"]);
   }));
 await test("fetch transport still works (ECLASS_TRANSPORT=fetch)", () =>
   withServer({ ...WS, ECLASS_TRANSPORT: "fetch" }, async (c) => { assert.match((await call(c, "check_connection")).text, /Demo Student/); }));
@@ -291,6 +299,58 @@ await test("non-macOS without test link points to manual steps", async () => {
   if (process.platform === "darwin") return;
   const r = await runSetup({});
   assert.equal(r.code, 1); assert.match(r.out, /macOS only/);
+});
+
+console.log("connect_eclass inside Claude (browser step simulated)");
+const credFile = () => fs.mkdtempSync(os.tmpdir() + "/creds-") + "/credentials.json";
+const CONNECT = (file, lnk, extra = {}) => ({ ECLASS_BASE_URL: base, ECLASS_CREDENTIALS_FILE: file, ECLASS_SETUP_PASSPORT: "pp", ECLASS_SETUP_TEST_LINK: lnk, ...extra });
+await test("connect → finish saves the token privately and the tools work right away", async () => {
+  const f = credFile();
+  await withServer(CONNECT(f, link(base, "pp", GOOD_TOKEN)), async (c) => {
+    assert.ok((await call(c, "list_courses")).err, "should not be connected yet");
+    assert.ok(!(await call(c, "connect_eclass")).err);
+    const r = await call(c, "connect_eclass_finish");
+    assert.ok(!r.err, r.text); assert.match(r.text, /Connected to .* as Demo Student/); assert.ok(!r.text.includes(GOOD_TOKEN), "token shown");
+    assert.match((await call(c, "list_courses")).text, /EECS 2311/);
+  });
+  const saved = JSON.parse(fs.readFileSync(f, "utf8"));
+  assert.equal(saved.sites[base].token, GOOD_TOKEN);
+  assert.equal(fs.statSync(f).mode & 0o077, 0, "credentials file must be private");
+});
+await test("saved token is used after a restart, and disconnect removes it", async () => {
+  const f = credFile();
+  await withServer(CONNECT(f, link(base, "pp", GOOD_TOKEN)), async (c) => { await call(c, "connect_eclass"); await call(c, "connect_eclass_finish"); });
+  await withServer({ ECLASS_BASE_URL: base, ECLASS_CREDENTIALS_FILE: f }, async (c) => {
+    assert.match((await call(c, "check_connection")).text, /Demo Student/);
+    assert.match((await call(c, "disconnect_eclass")).text, /Removed the saved eClass token/);
+    assert.ok((await call(c, "check_connection")).err);
+  });
+  assert.equal(JSON.parse(fs.readFileSync(f, "utf8")).sites[base], undefined);
+});
+await test("finish without connect, wrong signature and rejected token save nothing", async () => {
+  const f = credFile();
+  await withServer(CONNECT(f, link(base, "pp", GOOD_TOKEN)), async (c) => {
+    assert.match((await call(c, "connect_eclass_finish")).text, /Call connect_eclass first/);
+  });
+  await withServer(CONNECT(f, link(base, "someone-else", GOOD_TOKEN)), async (c) => {
+    await call(c, "connect_eclass");
+    const r = await call(c, "connect_eclass_finish");
+    assert.ok(r.err && /not trusted/.test(r.text), r.text);
+  });
+  await withServer(CONNECT(f, link(base, "pp", "abcdefabcdefabcdefabcdefabcdef12")), async (c) => {
+    await call(c, "connect_eclass");
+    const r = await call(c, "connect_eclass_finish");
+    assert.ok(r.err && /invalidtoken/.test(r.text) && !r.text.includes("abcdefabcdefabcdef"), r.text);
+  });
+  assert.ok(!fs.existsSync(f), "nothing should have been saved");
+});
+await test("a token in settings/env takes priority over the saved one", async () => {
+  const f = credFile();
+  fs.mkdirSync(f.replace(/\/[^/]+$/, ""), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify({ sites: { [base]: { token: "saved-but-wrong-token-123", savedAt: "x" } } }));
+  await withServer({ ECLASS_BASE_URL: base, ECLASS_CREDENTIALS_FILE: f, ECLASS_WS_TOKEN: GOOD_TOKEN }, async (c) => {
+    assert.match((await call(c, "check_connection")).text, /Demo Student/);
+  });
 });
 
 server.close();

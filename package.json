@@ -1,6 +1,6 @@
 {
   "name": "eclass-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only MCP server for York University eClass (Moodle): deadlines, courses, assignments, grades",
   "main": "dist/index.js",
   "scripts": {
@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "demo": "npm run build && node demo/run-demo.mjs",
-    "mock": "node demo/mock-eclass.mjs"
+    "mock": "node demo/mock-eclass.mjs",
+    "pack:mcpb": "bash scripts/build-mcpb.sh"
   },
   "keywords": [],
   "author": "",
@@ -20,6 +21,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "^2.1.2",
     "@types/node": "^26.6.6",
     "pdf-lib": "^1.17.1",
     "typescript": "^7.0.2"
